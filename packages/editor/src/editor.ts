@@ -477,7 +477,13 @@ export class Editor {
    * caret's x, and 1 or -1 for a plain ArrowDown or ArrowUp. The next
    * selection change checks where the caret went (see `onSelectionChange`).
    */
-  private caretKey: { from: number; x: number; vertical: 0 | 1 | -1 } | null = null;
+  private caretKey: {
+    from: number;
+    x: number;
+    vertical: 0 | 1 | -1;
+    /** Where the caret was, when the browser may not move it for this key: checked on its keyup (see `unlessCaretMoved`). */
+    stay?: Position;
+  } | null = null;
 
   /** Suggestion menus from extensions, then the slash menu (see suggest/controller.ts). */
   private readonly suggestions: SuggestionController;
@@ -656,6 +662,8 @@ export class Editor {
       if (selection && (!samePosition(selection.anchor, this.state.selection.anchor) || !samePosition(selection.focus, this.state.selection.focus))) {
         this.onSelectionChange();
       }
+      const key = this.caretKey;
+      if (key?.stay && (e as KeyboardEvent).key === (key.vertical === 1 ? 'ArrowDown' : 'ArrowUp')) this.unlessCaretMoved(key);
     });
     this.listen(root, 'copy', (e) => this.onCopy(e as ClipboardEvent, false));
     this.listen(root, 'cut', this.typed((e) => this.onCopy(e as ClipboardEvent, true)));
@@ -2556,47 +2564,46 @@ export class Editor {
       const plain = !mod && !e.shiftKey && !e.altKey;
       const vertical = !plain ? 0 : e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0;
       const from = blockIndex(this.state.doc, this.state.selection.focus.blockId);
-      const key = { from, x: this.selectionRect()?.left ?? 0, vertical } as const;
-      this.caretKey = key;
-      if (vertical) this.unlessCaretMoves(key);
+      this.caretKey = { from, x: this.selectionRect()?.left ?? 0, vertical, stay: vertical ? this.caretMayStay(from, vertical) : undefined };
     }
   }
 
   /**
    * WebKit skips code blocks and tables with ArrowDown and ArrowUp. When no
    * editable text follows them (a rendered footnote or formula is not), it
-   * does not move the caret at all. If the browser left the caret on the edge
-   * line of its block, move it into the next block that holds a caret.
+   * does not move the caret at all. The caret, if it is on the edge line of
+   * block `from` and the next block is one the browser may skip: the keyup
+   * checks whether it moved. Not sooner: on iOS a hardware keyboard's arrow
+   * moves the caret after the keydown's tasks and frames, but before its keyup.
    */
-  private unlessCaretMoves(key: { from: number; x: number; vertical: 0 | 1 | -1 }): void {
-    const before = this.state.selection.focus;
-    if (before.cell || !isCollapsed(this.state.selection)) return;
-    const content = contentElement(this.renderer.elementFor(before.blockId) ?? this.root);
-    if (!content || !this.onEdgeLine(content, key.vertical === 1)) return;
-    setTimeout(() => {
-      if (this.destroyed || this.caretKey !== key) return;
-      const now = this.readDomSelection();
-      if (!now || !samePosition(now.focus, before)) return;
-      const blocks = this.state.doc.blocks;
-      for (let i = key.from + key.vertical; i >= 0 && i < blocks.length; i += key.vertical) {
-        const block = blocks[i]!;
-        if (this.skipsCaret(block)) continue;
-        this.caretKey = null;
-        const row = key.vertical === 1 ? 0 : block.type === 'table' ? block.rows.length - 1 : 0;
-        const pos: Position =
-          block.type === 'table'
-            ? { blockId: block.id, offset: key.vertical === 1 ? 0 : inlineLength(block.rows[row]![0]!), cell: { row, col: 0 } }
-            : this.blockEntry(block, key.vertical === 1, key.x);
-        this.setSelection({ anchor: pos, focus: pos });
-        this.scrollCaretIntoView();
-        return;
-      }
+  private caretMayStay(from: number, dir: 1 | -1): Position | undefined {
+    const sel = this.state.selection;
+    if (sel.focus.cell || !isCollapsed(sel)) return undefined;
+    const next = this.state.doc.blocks[from + dir];
+    if (!next || !(next.type === 'code' || next.type === 'raw' || next.type === 'table' || this.skipsCaret(next) || this.viewBlock(next))) return undefined;
+    const content = contentElement(this.renderer.elementFor(sel.focus.blockId) ?? this.root);
+    return content && this.onEdgeLine(content, dir === 1) ? sel.focus : undefined;
+  }
+
+  /** On the keyup of `key`: if the browser left the caret where it was, move it into the next block that holds one. */
+  private unlessCaretMoved(key: NonNullable<Editor['caretKey']>): void {
+    const now = this.readDomSelection();
+    if (!now || !samePosition(now.focus, key.stay!)) return;
+    const blocks = this.state.doc.blocks;
+    const forward = key.vertical === 1;
+    let i = key.from + key.vertical;
+    while (blocks[i] && this.skipsCaret(blocks[i]!)) i += key.vertical;
+    const block = blocks[i];
+    if (block) {
+      this.caretKey = null;
+      const pos = block.type === 'table' ? viewEntry(block, forward) : this.blockEntry(block, forward, key.x);
+      this.setSelection({ anchor: pos, focus: pos });
+      this.scrollCaretIntoView();
+    } else if (forward && blocks[blocks.length - 1]!.type === 'detailsEnd') {
       // Past the last line of a collapsible section that ends the document: add a paragraph after it.
-      if (key.vertical === 1 && blocks[blocks.length - 1]!.type === 'detailsEnd') {
-        this.caretKey = null;
-        this.run((s) => cmd.appendParagraph(s));
-      }
-    });
+      this.caretKey = null;
+      this.run((s) => cmd.appendParagraph(s));
+    }
   }
 
   /** Selects all the text of the block (or table cell) holding `target`. False if it holds none. */

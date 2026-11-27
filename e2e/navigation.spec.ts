@@ -67,6 +67,52 @@ for (const font of ['', 'DejaVu Sans', 'FreeSans']) {
   });
 }
 
+/**
+ * Presses `key` as an untrusted event, so the browser does not move the
+ * caret, and moves it `move` a line the way iOS does for a hardware
+ * keyboard: after the keydown's tasks and a frame, before the keyup.
+ */
+const lateKey = (page: Page, key: 'ArrowDown' | 'ArrowUp', move: 'forward' | 'backward' | null) =>
+  page.evaluate(
+    async ([key, move]) => {
+      const root = document.getElementById('editor')!;
+      root.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+      await new Promise((r) => setTimeout(r));
+      await new Promise((r) => requestAnimationFrame(r));
+      await new Promise((r) => setTimeout(r));
+      if (move) getSelection()!.modify('move', move, 'line');
+      root.dispatchEvent(new KeyboardEvent('keyup', { key, bubbles: true }));
+    },
+    [key, move] as const,
+  );
+
+test('a caret move the browser makes late, as iOS does, moves the caret one block, not two', async ({ page }) => {
+  await open(page, 'one\n\ntwo\n\n- three\n- four\n\nfive\n');
+  await page.locator('#editor p', { hasText: 'two' }).click();
+  const steps: string[] = [];
+  for (const key of ['ArrowDown', 'ArrowDown', 'ArrowDown', 'ArrowUp', 'ArrowUp', 'ArrowUp'] as const) {
+    await lateKey(page, key, key === 'ArrowDown' ? 'forward' : 'backward');
+    await frame(page);
+    steps.push((await caret(page)).split(':')[0]!);
+  }
+  expect(steps).toEqual(['2', '3', '4', '3', '2', '1']);
+});
+
+test('when the browser does not move the caret past a code block, the keyup moves it in', async ({ page }) => {
+  await open(page, 'one\n\n```\ncode\n```\n\ntwo\n\nthree\n');
+  await page.locator('#editor p', { hasText: 'one' }).click();
+  await frame(page);
+  await lateKey(page, 'ArrowDown', null);
+  await frame(page);
+  expect((await caret(page)).split(':')[0]).toBe('1');
+  // Next to a paragraph the browser always moves the caret, so a key it did not move for leaves it.
+  await page.locator('#editor p', { hasText: 'two' }).click();
+  await frame(page);
+  await lateKey(page, 'ArrowDown', null);
+  await frame(page);
+  expect((await caret(page)).split(':')[0]).toBe('2');
+});
+
 test('the caret stays in view while typing at the bottom of a scrolled editor', async ({ page }) => {
   await open(page, Array.from({ length: 40 }, (_, i) => `line ${i}`).join('\n\n'));
   const editor = page.locator('#editor');
