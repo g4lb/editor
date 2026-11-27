@@ -32,6 +32,7 @@ import { commonmark, gfm } from './fixtures/examples';
 import type { MarkdownOptions } from '../src/markdown/options';
 import { footnotes } from '../src/extensions/footnotes';
 import { math } from '../src/extensions/math';
+import { tags } from '../src/extensions/tags';
 
 const t = (text: string, ...marks: Mark[]): Span => ({ text, marks: sortMarks(marks) });
 const link = (text: string, href: string, ...marks: Mark[]): Span => ({ text, marks: sortMarks(marks), link: href });
@@ -226,6 +227,16 @@ describe('serializer conventions', () => {
         '',
       ].join('\n'),
     );
+  });
+
+  it('writes a heading ending in "#" so it loads back as the same text, with tags too', () => {
+    const tagged: MarkdownOptions = { syntax: [tags().markdown!] };
+    for (const options of [undefined, tagged]) {
+      for (const text of ['#', '##', 'a #', 'a ##', 'a#']) {
+        const saved = serializeMarkdown({ blocks: [heading(2, [t(text)])] }, options);
+        expect(shape(parseMarkdown(saved, options)), saved).toEqual([{ type: 'heading', level: 2, content: [t(text)] }]);
+      }
+    }
   });
 
   it('numbers consecutive ordered items as one list until another kind interrupts', () => {

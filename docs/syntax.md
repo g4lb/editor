@@ -546,7 +546,7 @@ Highlighting runs in paragraphs, headings, list items, quotes and table cells. T
 - With `tags()`, `\#` loads as an `escape` token and is saved as `\#`, edited or not. Typing `\#` creates the token.
 - With `mentions()`, the same holds for `\@`.
 - Without these extensions, `\#` follows CommonMark: it loads as `#`, and an edited block saves it as `#`.
-- With `tags()`, a lone `#` at the start of a line that needs escaping is saved as `&#35;`, because `\#` would load back as an escape token. For example, `#` followed by bold `work` is saved as `&#35;**work**`.
+- With `tags()`, a lone `#` at the start of a line that needs escaping is saved as `&#35;`, because `\#` would load back as an escape token. For example, `#` followed by bold `work` is saved as `&#35;**work**`. The same goes for a heading whose text ends in a run of `#`, which would otherwise be read as the closing sequence: the heading "Notes #" is saved as `## Notes &#35;`.
 
 ### Autocomplete
 

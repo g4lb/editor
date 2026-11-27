@@ -175,7 +175,7 @@ export function prefixLines(text: string, prefix: string, emptyPrefix: string): 
 function serializeHeading(level: number, content: Inline, ctx: InlineContext): string {
   let text = inlineToMarkdown(content, ctx);
   // A trailing run of "#" would be read as the closing sequence.
-  text = text.replace(/(^|[ \t])(#+)$/, (_m, sp: string, hashes: string) => `${sp}\\${hashes}`);
+  text = text.replace(/(^|[ \t])#(#*)$/, (_m, sp: string, rest: string) => `${sp}${escapeChar('#', ctx.options.inline)}${rest}`);
   return '#'.repeat(level) + (text ? ' ' + text : '');
 }
 
@@ -700,6 +700,14 @@ function entity(ch: string): string {
 }
 
 /**
+ * `ch` as a backslash escape, or as a character reference where an
+ * extension reads the escape as its own token (`tags()` keeps `\#` as written).
+ */
+function escapeChar(ch: string, inline: readonly InlineSyntax[] | undefined): string {
+  return inline?.some((s) => s.triggers.includes('\\') && s.match('\\' + ch, 0) === 2) ? entity(ch) : '\\' + ch;
+}
+
+/**
  * Escapes a text token. `before` and `after` are the neighbouring output
  * characters; `lineStart` and `atEnd` tell whether the text starts a line
  * and ends the inline content.
@@ -771,10 +779,7 @@ function escapeLine(
   },
 ): string {
   if (line === '') return '';
-  // A backslash escape, or a character reference where an extension reads
-  // the escape as its own token (`tags()` keeps `\#` as written).
-  const bs = (ch: string) =>
-    o.inline?.some((s) => s.triggers.includes('\\') && s.match('\\' + ch, 0) === 2) ? entity(ch) : '\\' + ch;
+  const bs = (ch: string) => escapeChar(ch, o.inline);
   // Characters written as entities: word characters next to delimiters, and
   // spaces or tabs at the start or end of a line (which Markdown strips).
   const lastIndex = line.length - lastChar(line).length;
