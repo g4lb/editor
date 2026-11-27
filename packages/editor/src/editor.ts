@@ -1614,18 +1614,21 @@ export class Editor {
       return;
     }
     const key = this.caretKey;
-    this.caretKey = null;
     if (this.blockSel) {
       // Only the hidden caret moved: the browser may move it out of a block it
       // cannot hold a caret in (a divider). A click ends block selection on mousedown.
+      this.caretKey = null;
       this.updateUi();
       return;
     }
     const cur = this.state.selection;
+    // Nothing moved: keep the caret key for its keyup check. Firefox reports a
+    // selection change for an ArrowUp that leaves the caret where it was.
     if (samePosition(selection.anchor, cur.anchor) && samePosition(selection.focus, cur.focus)) {
       this.updateUi();
       return;
     }
+    this.caretKey = null;
     this.shortcut = null;
     const skipped = key?.vertical ? this.skippedBlock(key.from, key.vertical, key.x, selection.focus) : null;
     // A caret cannot sit beside the image of an image block, as a click next to it would put it: select the image.
@@ -2564,23 +2567,22 @@ export class Editor {
       const plain = !mod && !e.shiftKey && !e.altKey;
       const vertical = !plain ? 0 : e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0;
       const from = blockIndex(this.state.doc, this.state.selection.focus.blockId);
-      this.caretKey = { from, x: this.selectionRect()?.left ?? 0, vertical, stay: vertical ? this.caretMayStay(from, vertical) : undefined };
+      this.caretKey = { from, x: this.selectionRect()?.left ?? 0, vertical, stay: vertical ? this.caretMayStay(vertical) : undefined };
     }
   }
 
   /**
    * WebKit skips code blocks and tables with ArrowDown and ArrowUp. When no
    * editable text follows them (a rendered footnote or formula is not), it
-   * does not move the caret at all. The caret, if it is on the edge line of
-   * block `from` and the next block is one the browser may skip: the keyup
-   * checks whether it moved. Not sooner: on iOS a hardware keyboard's arrow
-   * moves the caret after the keydown's tasks and frames, but before its keyup.
+   * does not move the caret at all, nor does Firefox up from the first line
+   * of a code block. The caret, if it is on the edge line of its block: the
+   * keyup checks whether it moved. Not sooner: on iOS a hardware keyboard's
+   * arrow moves the caret after the keydown's tasks and frames, but before
+   * its keyup.
    */
-  private caretMayStay(from: number, dir: 1 | -1): Position | undefined {
+  private caretMayStay(dir: 1 | -1): Position | undefined {
     const sel = this.state.selection;
     if (sel.focus.cell || !isCollapsed(sel)) return undefined;
-    const next = this.state.doc.blocks[from + dir];
-    if (!next || !(next.type === 'code' || next.type === 'raw' || next.type === 'table' || this.skipsCaret(next) || this.viewBlock(next))) return undefined;
     const content = contentElement(this.renderer.elementFor(sel.focus.blockId) ?? this.root);
     return content && this.onEdgeLine(content, dir === 1) ? sel.focus : undefined;
   }

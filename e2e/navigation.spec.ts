@@ -99,18 +99,12 @@ test('a caret move the browser makes late, as iOS does, moves the caret one bloc
 });
 
 test('when the browser does not move the caret past a code block, the keyup moves it in', async ({ page }) => {
-  await open(page, 'one\n\n```\ncode\n```\n\ntwo\n\nthree\n');
+  await open(page, 'one\n\n```\ncode\n```\n\ntwo\n');
   await page.locator('#editor p', { hasText: 'one' }).click();
   await frame(page);
   await lateKey(page, 'ArrowDown', null);
   await frame(page);
   expect((await caret(page)).split(':')[0]).toBe('1');
-  // Next to a paragraph the browser always moves the caret, so a key it did not move for leaves it.
-  await page.locator('#editor p', { hasText: 'two' }).click();
-  await frame(page);
-  await lateKey(page, 'ArrowDown', null);
-  await frame(page);
-  expect((await caret(page)).split(':')[0]).toBe('2');
 });
 
 test('the caret stays in view while typing at the bottom of a scrolled editor', async ({ page }) => {
