@@ -53,6 +53,18 @@ import { emailLiterals, isLiteralBoundary, literalHref, urlLiteralAt } from './a
 import { type InlineSyntax, type MarkdownOptions, type ResolvedMarkdown, resolveMarkdown } from './options';
 import { type MarkdownSource, saveWithSource } from './source';
 
+/**
+ * Markdown for the `text/plain` flavour of a copy: like `serializeBlocks`,
+ * but without the extension escapes that the content reads back the same
+ * without. The copied HTML carries the saved form.
+ */
+export function copyMarkdown(blocks: readonly Block[], options?: MarkdownOptions, dropEmptyEnd = false): string {
+  // With `dropEmptyEnd`, like `serializeMarkdown` without its final line ending.
+  let end = blocks.length;
+  while (dropEmptyEnd && end > 0 && isEmptyParagraph(blocks[end - 1]!)) end--;
+  return serializeBlocks(blocks.slice(0, end), options, true);
+}
+
 export function serializeMarkdown(doc: Doc, options: SerializeOptions = {}): string {
   if (options.source) return saveWithSource(doc.blocks, options.source, options);
   // Empty lines at the end render as nothing, so they are not written.
@@ -71,8 +83,8 @@ export interface SerializeOptions extends MarkdownOptions {
 }
 
 /** Blocks as Markdown, without a final line ending. */
-export function serializeBlocks(blocks: readonly Block[], options?: MarkdownOptions): string {
-  const ctx = contexts(options);
+export function serializeBlocks(blocks: readonly Block[], options?: MarkdownOptions, copy = false): string {
+  const ctx = contexts(options, copy);
   let out = '';
   let prev: Block | null = null;
   const lists = new ListState(ctx.paragraph);
@@ -88,7 +100,7 @@ export function serializeBlocks(blocks: readonly Block[], options?: MarkdownOpti
       let end = i + 1;
       while (end < blocks.length && sameQuote(block, blocks[end])) end++;
       const inner = blocks.slice(i, end).map(unquote);
-      let body = serializeBlocks(inner, options);
+      let body = serializeBlocks(inner, options, copy);
       // A list that cannot interrupt a paragraph needs a blank line after the marker.
       if (kind !== 'quote') body = `[!${kind.toUpperCase()}]\n${interrupts(inner[0]!) ? '' : '\n'}${body}`;
       if (out) out += separator;
@@ -267,13 +279,20 @@ interface InlineContext {
    */
   readonly newline: 'break' | 'soft' | 'entity';
   readonly options: ResolvedMarkdown;
+  /** The `text/plain` of a copy: see `copyMarkdown`. */
+  readonly copy?: boolean;
+  /**
+   * Escape the characters of syntax extensions (`options.escape`) only at
+   * the start of a line, where they can open a block.
+   */
+  readonly fewerEscapes?: boolean;
 }
 
-function contexts(options: MarkdownOptions | undefined) {
+function contexts(options: MarkdownOptions | undefined, copy = false) {
   const o = resolveMarkdown(options);
-  const inline = { lineStart: false, newline: 'entity', options: o } satisfies InlineContext;
+  const inline = { lineStart: false, newline: 'entity', options: o, copy } satisfies InlineContext;
   return {
-    paragraph: { lineStart: true, newline: o.breaks ? 'soft' : 'break', options: o } satisfies InlineContext,
+    paragraph: { lineStart: true, newline: o.breaks ? 'soft' : 'break', options: o, copy } satisfies InlineContext,
     // Headings and table cells are one line: a line break is written as a character reference.
     heading: inline,
     cell: inline,
@@ -290,6 +309,18 @@ const EMPHASIS: readonly EmphasisMark[] = ['bold', 'italic', 'strike'];
 const isEmphasis = (m: Mark): m is EmphasisMark => (EMPHASIS as readonly Mark[]).includes(m);
 
 function inlineToMarkdown(inline: Inline, ctx: InlineContext): string {
+  const out = renderInline(inline, ctx);
+  // Saved Markdown escapes every character of an extension's syntax. Copied
+  // text leaves out the escapes it reads back the same without (a lone "$"
+  // is not math), so a command pastes into a terminal as typed.
+  const escape = ctx.options.escape;
+  if (!ctx.copy || !escape || ![...escape].some((ch) => out.includes('\\' + ch))) return out;
+  const fewer = renderInline(inline, { ...ctx, fewerEscapes: true });
+  if (fewer === out || !sameInline(parseInline(fewer, ctx.options), representableInline(inline))) return out;
+  return fewer;
+}
+
+function renderInline(inline: Inline, ctx: InlineContext): string {
   const spans = representableInline(inline);
   // Links that are GFM autolink literals are written bare, as typed, when the
   // output reads back the same; otherwise in angle brackets or as [text](url).
@@ -753,6 +784,7 @@ function escapeText(
       endsLine,
       blockSyntax: ctx.lineStart && startsLine,
       escape: ctx.options.escape,
+      fewerEscapes: ctx.fewerEscapes,
       inline: ctx.options.inline,
       autolinks: ctx.options.autolinks && !tok.inLink,
     });
@@ -772,6 +804,8 @@ function escapeLine(
     blockSyntax: boolean;
     /** Characters syntax extensions need escaped. */
     escape?: string;
+    /** Escape `escape` characters only where a line starts block syntax. */
+    fewerEscapes?: boolean;
     /** Inline syntax extensions, some of which may read a backslash escape as a token. */
     inline?: readonly InlineSyntax[];
     /** GFM autolink literals are on: plain text that looks like a URL must not read back as a link. */
@@ -834,7 +868,8 @@ function escapeLine(
         out += next === '[' ? bs('!') : ch;
         break;
       default:
-        out += o.escape && o.escape.includes(ch) ? bs(ch) : ch;
+        // With fewerEscapes, only where the character could open a block.
+        out += o.escape?.includes(ch) && (!o.fewerEscapes || (i === 0 && o.blockSyntax)) ? bs(ch) : ch;
     }
   }
   return out;

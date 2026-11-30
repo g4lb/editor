@@ -8,7 +8,7 @@ import { footnotes } from '../src/extensions/footnotes';
 import { math, mathSource } from '../src/extensions/math';
 import type { MarkdownOptions } from '../src/markdown/options';
 import { parseMarkdown } from '../src/markdown/parse';
-import { serializeMarkdown } from '../src/markdown/serialize';
+import { copyMarkdown, serializeMarkdown } from '../src/markdown/serialize';
 import { loadMarkdown } from '../src/markdown/source';
 
 const NOTES: MarkdownOptions = { breaks: true, setext: false, syntax: [math().markdown!, footnotes().markdown!] };
@@ -34,6 +34,17 @@ describe('math', () => {
     expect(spans('a $ b $ c')).toEqual(['a $ b $ c']);
     expect(rewrite('costs $5 and $10')).toBe('costs \\$5 and \\$10\n');
     expect(rewrite('price \\$5')).toBe('price \\$5\n');
+  });
+
+  it('copies dollar signs that are not math without their escapes', () => {
+    const copy = (md: string) => copyMarkdown(parseMarkdown(md, NOTES).blocks, NOTES);
+    expect(copy('rm -rf \\$(brew --cache)')).toBe('rm -rf $(brew --cache)');
+    expect(copy('costs \\$5 and \\$10')).toBe('costs $5 and $10');
+    // An escape that keeps text from reading back as math stays.
+    expect(copy('a \\$x\\$')).toBe('a \\$x\\$');
+    for (const md of ['rm -rf \\$(brew --cache)', '\\$x\\$ and $y$', 'a **\\$b** c\\$', '\\$$\n\\$$']) {
+      expect(shape(parseMarkdown(copy(md), NOTES)), md).toEqual(shape(parseMarkdown(md, NOTES)));
+    }
   });
 
   it('reads $$ fences as raw math blocks, also in the middle of a paragraph', () => {

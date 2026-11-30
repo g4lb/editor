@@ -18,7 +18,7 @@ import { type ChangeKind, History } from './history';
 import { DEFAULT_LABELS, type Labels } from './labels';
 import { type Icon, type IconName, type Icons, builtinIcon, iconNode } from './icons';
 import { parseMarkdown } from './markdown/parse';
-import { serializeBlocks, serializeMarkdown } from './markdown/serialize';
+import { copyMarkdown, serializeBlocks, serializeMarkdown } from './markdown/serialize';
 import { type MarkdownSource, loadMarkdown } from './markdown/source';
 import { type MarkdownOptions, type ResolvedMarkdown, resolveMarkdown } from './markdown/options';
 import type { Extension, SyntaxView } from './extension';
@@ -2862,7 +2862,7 @@ export class Editor {
       e.preventDefault();
       const doc: Doc = { blocks: cmd.closeSections(this.state.doc.blocks.slice(range.from, range.to + 1).map(cmd.cloneBlock)) };
       // serializeBlocks keeps a selected empty line, which serializeMarkdown drops at the end.
-      writeClipboard(e.clipboardData, doc, serializeBlocks(doc.blocks, this.markdown));
+      writeClipboard(e.clipboardData, doc, serializeBlocks(doc.blocks, this.markdown), copyMarkdown(doc.blocks, this.markdown));
       if (cut && !this.readOnly) this.deleteSelectedBlocks();
       return;
     }
@@ -2877,7 +2877,7 @@ export class Editor {
     // with its escapes, travels with the HTML for a paste into a paragraph.
     const only = selected.length === 1 && selected[0]!.type === 'paragraph' ? selected[0] : null;
     const code = only && isPlainTextBlock(getBlock(this.state.doc, this.state.selection.focus.blockId));
-    writeClipboard(e.clipboardData, doc, markdown, code ? inlineText(only.content) : markdown);
+    writeClipboard(e.clipboardData, doc, markdown, code ? inlineText(only.content) : copyMarkdown(doc.blocks, this.markdown, true));
     if (cut && !this.readOnly) this.run(cmd.deleteSelection);
   }
 
